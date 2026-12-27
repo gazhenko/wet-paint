@@ -62,15 +62,24 @@ function distToSegment(px,pz,ax,az,bx,bz){
   let t=l2?((px-ax)*dx+(pz-az)*dz)/l2:0;t=clamp(t,0,1);
   return Math.hypot(px-(ax+dx*t),pz-(az+dz*t));
 }
-export function streetDistance(x,z){
-  let best=1e9;
-  for(const s of STREETS)for(let i=0;i<s.pts.length-1;i++){
-    const d=distToSegment(x,z,s.pts[i][0],s.pts[i][1],s.pts[i+1][0],s.pts[i+1][1])-s.w/2;
+// Reject segments outside the current search radius before projecting the point.
+const segments=[];
+for(const {pts,w} of STREETS)for(let i=1;i<pts.length;i++){
+  const [ax,az]=pts[i-1],[bx,bz]=pts[i];
+  segments.push({ax,az,bx,bz,half:w/2,
+    minX:Math.min(ax,bx),maxX:Math.max(ax,bx),minZ:Math.min(az,bz),maxZ:Math.max(az,bz)});
+}
+export function streetDistance(x,z,limit=1e9){
+  // The square is paved. Callers testing a threshold can cap the search there.
+  const sq=Math.max(Math.abs(x)-28,Math.max(48-z,z-94));
+  let best=Math.min(sq,limit);
+  for(const s of segments){
+    const radius=best+s.half;
+    if(radius<=0||x<s.minX-radius||x>s.maxX+radius||z<s.minZ-radius||z>s.maxZ+radius)continue;
+    const d=distToSegment(x,z,s.ax,s.az,s.bx,s.bz)-s.half;
     if(d<best)best=d;
   }
-  // the square is paved
-  const sq=Math.max(Math.abs(x)-28,Math.max(48-z,z-94));
-  return Math.min(best,sq);
+  return best;
 }
 
 // Buildings ---------------------------------------------------------------------------------
@@ -330,9 +339,8 @@ export function buildWorld(scene,noiseTexture,opts={}){
   for(let i=-2;i<=2;i++){treeSpots.push([-22,58+i*8,1.1]);treeSpots.push([22,58+i*8,1.1]);}
   for(let i=0;i<900;i++){
     const x=r.range(-130,130),z=r.range(14,330);
-    const d=streetDistance(x,z);
     const forest=z>215;
-    if(!forest&&d<2.5)continue;
+    if(!forest&&streetDistance(x,z,2.5)<2.5)continue;
     if(forest&&r()<.25)continue;
     const big=1.2;
     if(!footprints.free(x-big,z-big,x+big,z+big,.5))continue;
@@ -537,16 +545,18 @@ function terrainMesh(x0,x1,z0,z1,step,material,r,hole,coarse){
   for(let j=0;j<=nz;j++)for(let i=0;i<=nx;i++){
     const x=x0+i*step,z=z0+j*step,y=terrainHeight(x,z);
     pos.push(x,y,z);
-    const d=streetDistance(x,z);
     const n=tn(x*5,z*5);
     if(y<0.5){c.set('#4d7390');}
     else if(z>215&&Math.abs(x)<200){c.set(n>.5?'#4f7a44':'#5b8a4b');}
     else if(y>95){c.set(n>.5?'#9aa5a8':'#8d9aa0');}
     else if(x>95&&z<30&&x<180){c.set(n>.5?'#e8d8a8':'#e2d09c');}
     else if(x<-100&&z<30){c.set(n>.5?'#a9b48a':'#b7b19a');}
-    else if(d<0.5&&z<215){c.set(n>.5?'#cbc1b0':'#c0b6a5');}
-    else if(d<2.2&&z<215){c.set('#b6ad98');}
-    else {c.set(n>.5?'#8fb067':n>.25?'#9bb86f':'#7fa65e');}
+    else {
+      const d=z<215?streetDistance(x,z,2.2):2.2;
+      if(d<0.5)c.set(n>.5?'#cbc1b0':'#c0b6a5');
+      else if(d<2.2)c.set('#b6ad98');
+      else c.set(n>.5?'#8fb067':n>.25?'#9bb86f':'#7fa65e');
+    }
     colr.push(c.r,c.g,c.b);
   }
   for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
